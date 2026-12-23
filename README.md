@@ -15,8 +15,8 @@ The library has no external dependencies.
 - `tests/cell_oracle_test.cpp` with `oracle/mesh_oracle.rs`: compares the C++
   codec against the upstream Rust reference (`crates/mesh-wire`) on every
   vector input plus generated boundary inputs.
-- `scripts/fetch-upstream.sh`: clones `codehubbers/mesh` into `.upstream/mesh`
-  for the oracle test.
+- `scripts/fetch-upstream.sh`: fetches `codehubbers/mesh` into `.upstream/mesh`
+  at the same pinned commit for the oracle test.
 - `scripts/fetch-vectors.sh`: fetches `vectors/cells.json` from the same upstream
   repository at a pinned commit.
 
