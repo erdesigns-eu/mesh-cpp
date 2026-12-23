@@ -10,17 +10,28 @@
  * combinations.
  */
 #include <algorithm>
-#include <cstdlib>
+#include <array>
+#include <cerrno>
+#include <cstdint>
+#include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <random>
+#include <spawn.h>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
 
 #include "mesh/cell.hpp"
 #include "support/vectors.hpp"
+
+extern char** environ;
 
 namespace {
 
@@ -76,6 +87,71 @@ std::string cpp_result(const Probe& probe) {
         probe.nonce, payload_from_hex(probe.payload_hex));
     if (!result) return error_result(*result.error);
     return "ok " + to_hex(result.cell->bytes());
+}
+
+/// RAII wrapper around posix_spawn file actions.
+struct SpawnActions {
+    posix_spawn_file_actions_t value;
+
+    SpawnActions() {
+        const int rc = posix_spawn_file_actions_init(&value);
+        if (rc != 0) {
+            throw std::runtime_error(std::string("cannot initialize spawn actions: ") +
+                                     std::strerror(rc));
+        }
+    }
+    ~SpawnActions() { posix_spawn_file_actions_destroy(&value); }
+    SpawnActions(const SpawnActions&) = delete;
+    SpawnActions& operator=(const SpawnActions&) = delete;
+};
+
+/// @brief Run the oracle with @p probe_file on stdin and @p result_file on stdout.
+/// @throws std::runtime_error when the oracle cannot start or exits non-zero.
+void run_oracle(const std::string& oracle_path,
+                const std::string& probe_file,
+                const std::string& result_file) {
+    SpawnActions actions;
+    int rc = posix_spawn_file_actions_addopen(&actions.value, STDIN_FILENO,
+                                              probe_file.c_str(), O_RDONLY, 0);
+    if (rc != 0) {
+        throw std::runtime_error(std::string("cannot redirect oracle stdin: ") +
+                                 std::strerror(rc));
+    }
+    rc = posix_spawn_file_actions_addopen(&actions.value, STDOUT_FILENO,
+                                          result_file.c_str(),
+                                          O_WRONLY | O_CREAT | O_TRUNC,
+                                          static_cast<mode_t>(0644));
+    if (rc != 0) {
+        throw std::runtime_error(std::string("cannot redirect oracle stdout: ") +
+                                 std::strerror(rc));
+    }
+
+    std::string argument = oracle_path;
+    char* argv[] = {argument.data(), nullptr};
+    pid_t pid = 0;
+    rc = posix_spawn(&pid, oracle_path.c_str(), &actions.value, nullptr, argv, environ);
+    if (rc != 0) {
+        throw std::runtime_error("cannot start oracle " + oracle_path + ": " +
+                                 std::strerror(rc));
+    }
+
+    int status = 0;
+    pid_t waited = 0;
+    do {
+        waited = waitpid(pid, &status, 0);
+    } while (waited == -1 && errno == EINTR);
+    if (waited == -1) {
+        throw std::runtime_error("cannot wait for oracle " + oracle_path + ": " +
+                                 std::strerror(errno));
+    }
+    if (!WIFEXITED(status)) {
+        throw std::runtime_error("oracle terminated abnormally: " + oracle_path);
+    }
+    const int exit_code = WEXITSTATUS(status);
+    if (exit_code != 0) {
+        throw std::runtime_error("oracle exited with status " +
+                                             std::to_string(exit_code) + ": " + oracle_path);
+    }
 }
 
 /// @brief Append a parse probe for a hex-encoded cell.
@@ -250,14 +326,7 @@ int main(int argc, char** argv) {
             for (const Probe& probe : probes) out << probe.command() << "\n";
         }
 
-        const std::string command = "'" + oracle_path + "' < '" + probe_file.string() +
-                                    "' > '" + result_file.string() + "'";
-        int status = std::system(command.c_str());
-        if (status != 0) {
-            std::cerr << "oracle executable failed with status " << status << ": "
-                      << oracle_path << "\n";
-            return 1;
-        }
+        run_oracle(oracle_path, probe_file.string(), result_file.string());
 
         std::ifstream in(result_file, std::ios::binary);
         if (!in) throw std::runtime_error("cannot read " + result_file.string());

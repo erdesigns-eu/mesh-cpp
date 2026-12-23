@@ -10,7 +10,7 @@ BUILD := build
 UPSTREAM_LIB := .upstream/mesh/crates/mesh-wire/src/lib.rs
 UPSTREAM_RLIB := $(BUILD)/libmesh_wire.rlib
 
-.PHONY: all test unit conformance oracle clean upstream
+.PHONY: all test unit conformance oracle clean upstream vectors
 
 all: $(BUILD)/cell_unit_test $(BUILD)/cell_conformance_test $(BUILD)/cell_oracle_test $(BUILD)/mesh_oracle
 
@@ -43,13 +43,13 @@ $(BUILD)/mesh_oracle: oracle/mesh_oracle.rs $(UPSTREAM_RLIB) | $(BUILD)
 unit: $(BUILD)/cell_unit_test
 	./$(BUILD)/cell_unit_test
 
-vectors/cells.json:
+vectors:
 	./scripts/fetch-vectors.sh
 
-conformance: $(BUILD)/cell_conformance_test vectors/cells.json
+conformance: $(BUILD)/cell_conformance_test vectors
 	./$(BUILD)/cell_conformance_test vectors/cells.json
 
-oracle: $(BUILD)/cell_oracle_test $(BUILD)/mesh_oracle vectors/cells.json
+oracle: $(BUILD)/cell_oracle_test $(BUILD)/mesh_oracle vectors
 	./$(BUILD)/cell_oracle_test $(BUILD)/mesh_oracle vectors/cells.json
 
 test: unit conformance oracle
